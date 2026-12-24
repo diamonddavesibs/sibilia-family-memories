@@ -27,7 +27,7 @@ a new card.
 
 - `public/` the two pages (`index.html` for family, `admin.html` for David)
 - `functions/` Cloudflare Pages Functions: sign-in check and `/api/*`
-- `lib/` the API (`api.js`) and token check (`auth.js`)
+- `lib/` the API (`api.js`), token check (`auth.js`) and email alerts (`notify.js`)
 - `test/` run with `npm test` (Node 20+)
 
 ## Cloudflare settings
@@ -41,6 +41,13 @@ output directory `public`.
 | `TEAM_DOMAIN` | e.g. `sibilia.cloudflareaccess.com` |
 | `POLICY_AUD` | the Access application's audience tag |
 | `ADMIN_EMAILS` | David's email (comma-separated if more than one) |
+| `RESEND_API_KEY` | secret: a Resend key with sending access only |
+| `NOTIFY_FROM` | sender for alerts, on a domain verified in Resend |
+| `NOTIFY_EMAILS` | optional: where alerts go, if not `ADMIN_EMAILS` |
+
+New access requests, new albums and added photos each email David a link to
+`/admin.html`. Without `RESEND_API_KEY` and `NOTIFY_FROM` no alerts are sent,
+and everything else still works. Changed settings apply from the next deploy.
 
 Access application: self-hosted, domain `sibilia-uploads.pages.dev`, one
 policy that allows "Everyone" with the one-time PIN login. The portal keeps its

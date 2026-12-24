@@ -137,3 +137,49 @@ test("adding photos to your own album", async () => {
   r = await call(env, rose, "POST", `albums/${extra}/submit`, {});
   assert.equal(r.body.album.status, "pending");
 });
+
+test("emails David about new requests and albums", async (t) => {
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    sent.push({ url, auth: init.headers.authorization, ...JSON.parse(init.body) });
+    return new Response("{}");
+  });
+  const env = {
+    UPLOADS: new FakeR2(), ADMIN_EMAILS: "owner@example.com",
+    RESEND_API_KEY: "k", NOTIFY_FROM: "Photos <a@example.com>",
+  };
+  const go = async (user, ...a) => {
+    const jobs = [];
+    const res = await handleApi(req(...a), env, user, (p) => jobs.push(p));
+    await Promise.all(jobs);
+    return res.json();
+  };
+  await go(rose, "POST", "request", { name: "Rose", relation: "cousin" });
+  await go(rose, "POST", "request", { name: "Rose" });
+  assert.equal(sent.length, 1, "asking twice sends one alert");
+  assert.equal(sent[0].url, "https://api.resend.com/emails");
+  assert.equal(sent[0].auth, "Bearer k");
+  assert.deepEqual(sent[0].to, ["owner@example.com"]);
+  assert.match(sent[0].text, /rose@example\.com[\s\S]*cousin[\s\S]*\/admin\.html/);
+
+  await go(david, "POST", "admin/requests", { action: "approve", email: rose.email, name: "Rose" });
+  const { album } = await go(rose, "POST", "albums", { label: "Picnic" });
+  await go(rose, "PUT", `albums/${album.id}/photos/1`, JPEG);
+  assert.equal(sent.length, 1, "no alert until the album is sent");
+  await go(rose, "POST", `albums/${album.id}/submit`, {});
+  assert.equal(sent[1].subject, 'Rose sent a new album, "Picnic" (1 photo)');
+});
+
+test("a failed or unset email alert never blocks the request", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.method(console, "warn", () => {});
+  const f = t.mock.method(globalThis, "fetch", async () => { throw new Error("down"); });
+  for (const extra of [{}, { RESEND_API_KEY: "k", NOTIFY_FROM: "a@example.com" }]) {
+    const env = { UPLOADS: new FakeR2(), ADMIN_EMAILS: "owner@example.com", ...extra };
+    const jobs = [];
+    const res = await handleApi(req("POST", "request", { name: "Rose" }), env, rose, (p) => jobs.push(p));
+    assert.equal(res.status, 200);
+    await Promise.all(jobs);
+  }
+  assert.equal(f.mock.callCount(), 1);
+});
