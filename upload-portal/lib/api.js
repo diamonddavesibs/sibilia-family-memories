@@ -11,6 +11,8 @@
 //               -> published (added to the site by import_uploads.py)
 //               or rejected.
 
+import { notifyAlbum, notifyRequest } from "./notify.js";
+
 export const LIMITS = {
   photoBytes: 30 * 1024 * 1024,
   photosPerAlbum: 300,
@@ -160,7 +162,8 @@ async function readBody(request) {
   }
 }
 
-export async function handleApi(request, env, user) {
+/** waitUntil lets an email alert finish after the reply has been sent. */
+export async function handleApi(request, env, user, waitUntil = () => {}) {
   if (!user || !user.email) return fail(403, "Not signed in.");
   const url = new URL(request.url);
   const method = request.method;
@@ -198,12 +201,16 @@ export async function handleApi(request, env, user) {
     if (!body) return fail(400, "Bad request.");
     const name = clean(body.name, LIMITS.name);
     if (!name) return fail(400, "Please enter your name.");
-    await putJson(env, key.request(email), {
+    const asked = await getJson(env, key.request(email));
+    const req = {
       email,
       name,
       relation: clean(body.relation, LIMITS.note),
       requestedAt: new Date().toISOString(),
-    });
+    };
+    await putJson(env, key.request(email), req);
+    // One alert per person, however many times they press the button.
+    if (!asked) waitUntil(notifyRequest(env, url.origin, req));
     return json({ ok: true });
   }
 
@@ -294,6 +301,7 @@ export async function handleApi(request, env, user) {
       album.photoCount = keys.length;
       album.submittedAt = new Date().toISOString();
       await putJson(env, key.album(id), album);
+      if (!user.admin) waitUntil(notifyAlbum(env, url.origin, album));
       return json({ album: publicAlbum(album) });
     }
 
