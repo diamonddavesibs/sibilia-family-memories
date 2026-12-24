@@ -142,8 +142,8 @@ footer {
   .hero { grid-template-columns: 1fr; padding: 40px 16px 32px; text-align: center; }
   .tagline { margin-inline: auto; }
   .hero-photos { height: 300px; max-width: 420px; width: 100%; margin: 0 auto; }
-  .jump { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; }
-  .jump a { white-space: nowrap; }
+  .jump { position: static; gap: 2px; padding: 10px 8px; }
+  .jump a { white-space: nowrap; padding: 8px 12px; }
   main { padding: 0 16px 32px; }
   .category h2 { font-size: 24px; }
   .grid { grid-template-columns: repeat(2, 1fr); gap: 14px; }
