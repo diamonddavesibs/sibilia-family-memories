@@ -4,12 +4,14 @@
 //   members/<email>.json    family members David approved
 //   requests/<email>.json   people asking for access
 //   blocked/<email>.json    requests David turned down
-//   albums/<id>/album.json  one upload: label, year, who, status
+//   albums/<id>/album.json  one upload: label, year, who, status, cover
 //   albums/<id>/photos/...  the photos as uploaded (cleaned later on David's PC)
 //
 // Album status: uploading -> pending (waiting for David) -> approved
 //               -> published (added to the site by import_uploads.py)
 //               or rejected.
+// Album cover: the file name of the photo for the album's card, or null. With
+// null a new album uses its first photo, and added photos leave the card alone.
 
 import { notifyAlbum, notifyRequest } from "./notify.js";
 
@@ -24,6 +26,7 @@ export const LIMITS = {
 };
 
 const ALBUM_ID = /^[0-9]{8}-[a-z0-9]{6}$/;
+const PHOTO_FILE = /^\d{3}\.(jpg|png|heic)$/;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -111,6 +114,36 @@ async function listAlbums(env) {
   return out;
 }
 
+async function listPhotos(env, id) {
+  const { keys } = await listAll(env, key.photos(id));
+  return keys.map((o) => ({ file: o.key.split("/").pop(), size: o.size }));
+}
+
+/** The file name of photo number n, or undefined if there is no such photo. */
+function photoNumber(photos, n) {
+  return photos.find((p) => PHOTO_FILE.test(p.file) && parseInt(p.file, 10) === n)?.file;
+}
+
+/** One uploaded photo for a preview. Sent back only as a picture, never as
+ *  something the browser could run. */
+async function photoResponse(env, id, file) {
+  if (!PHOTO_FILE.test(file)) return fail(404, "Not found.");
+  const obj = await env.UPLOADS.get(key.photos(id) + file);
+  if (!obj) return fail(404, "Not found.");
+  const buf = new Uint8Array(await obj.arrayBuffer());
+  const kind = sniffImage(buf);
+  if (!kind) return fail(415, "Not a photo.");
+  return new Response(buf, {
+    headers: {
+      "content-type": kind.type,
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-disposition": "inline",
+      "cache-control": "private, max-age=600",
+    },
+  });
+}
+
 async function deletePrefix(env, prefix) {
   const { keys } = await listAll(env, prefix);
   for (let i = 0; i < keys.length; i += 500) {
@@ -146,8 +179,8 @@ function newAlbumId() {
 }
 
 function publicAlbum(a) {
-  const { id, label, year, description, ownerName, owner, status, photoCount, createdAt, submittedAt, reviewedAt, note, addTo } = a;
-  return { id, label, year, description, ownerName, owner, status, photoCount, createdAt, submittedAt, reviewedAt, note, addTo };
+  const { id, label, year, description, ownerName, owner, status, photoCount, createdAt, submittedAt, reviewedAt, note, addTo, cover } = a;
+  return { id, label, year, description, ownerName, owner, status, photoCount, createdAt, submittedAt, reviewedAt, note, addTo, cover: cover || null };
 }
 
 async function readBody(request) {
@@ -295,14 +328,44 @@ export async function handleApi(request, env, user, waitUntil = () => {}) {
 
     if (parts[2] === "submit" && method === "POST") {
       if (album.status !== "uploading") return fail(409, "This album has already been sent.");
-      const { keys } = await listAll(env, key.photos(id));
-      if (!keys.length) return fail(400, "Please add at least one photo.");
+      const photos = await listPhotos(env, id);
+      if (!photos.length) return fail(400, "Please add at least one photo.");
+      const body = await readBody(request);
       album.status = "pending";
-      album.photoCount = keys.length;
+      album.photoCount = photos.length;
+      // If the chosen photo is one that failed to upload, the default applies.
+      album.cover = photoNumber(photos, body?.cover) || null;
       album.submittedAt = new Date().toISOString();
       await putJson(env, key.album(id), album);
       if (!user.admin) waitUntil(notifyAlbum(env, url.origin, album));
       return json({ album: publicAlbum(album) });
+    }
+
+    // Your own photos, so you can pick a cover for an album already sent.
+    if (parts[2] === "photos" && method === "GET") {
+      if (parts[3]) return photoResponse(env, id, parts[3]);
+      return json({ photos: await listPhotos(env, id) });
+    }
+
+    if (parts[2] === "cover" && method === "POST") {
+      const body = await readBody(request);
+      if (!body) return fail(400, "Bad request.");
+      const obj = await env.UPLOADS.get(key.album(id));
+      const latest = obj && (await obj.json());
+      if (!latest || !["pending", "approved"].includes(latest.status)) {
+        return fail(409, "The cover can't be changed here any more. Ask David to change it.");
+      }
+      const file = body.cover === null ? null : photoNumber(await listPhotos(env, id), body.cover);
+      if (file === undefined) return fail(400, "That photo is not in this album.");
+      latest.cover = file;
+      // Only save if nobody (David approving, or the import) changed the album
+      // in the meantime, so an old status can never be written back.
+      const saved = await env.UPLOADS.put(key.album(id), JSON.stringify(latest), {
+        httpMetadata: { contentType: "application/json" },
+        onlyIf: { etagMatches: obj.etag },
+      });
+      if (!saved) return fail(409, "This album was just updated. Please try again.");
+      return json({ album: publicAlbum(latest) });
     }
 
     if (!parts[2] && method === "DELETE") {
@@ -356,32 +419,10 @@ export async function handleApi(request, env, user, waitUntil = () => {}) {
       if (!album) return fail(404, "Album not found.");
 
       if (parts[3] === "photos" && !parts[4] && method === "GET") {
-        const { keys } = await listAll(env, key.photos(id));
-        return json({
-          photos: keys.map((o) => ({ file: o.key.split("/").pop(), size: o.size })),
-        });
+        return json({ photos: await listPhotos(env, id) });
       }
 
-      // A preview for David's review page. Sent back only as a picture,
-      // never as something the browser could run.
-      if (parts[3] === "photos" && parts[4] && method === "GET") {
-        const file = parts[4];
-        if (!/^\d{3}\.(jpg|png|heic)$/.test(file)) return fail(404, "Not found.");
-        const obj = await env.UPLOADS.get(key.photos(id) + file);
-        if (!obj) return fail(404, "Not found.");
-        const buf = new Uint8Array(await obj.arrayBuffer());
-        const kind = sniffImage(buf);
-        if (!kind) return fail(415, "Not a photo.");
-        return new Response(buf, {
-          headers: {
-            "content-type": kind.type,
-            "x-content-type-options": "nosniff",
-            "content-security-policy": "default-src 'none'; sandbox",
-            "content-disposition": "inline",
-            "cache-control": "private, max-age=600",
-          },
-        });
-      }
+      if (parts[3] === "photos" && parts[4] && method === "GET") return photoResponse(env, id, parts[4]);
 
       if (parts[3] === "review" && method === "POST") {
         const body = await readBody(request);
@@ -392,6 +433,11 @@ export async function handleApi(request, env, user, waitUntil = () => {}) {
           if (!label) return fail(400, "The album needs a name.");
           const year = cleanYear(body.year === undefined ? album.year : body.year);
           if (year === undefined) return fail(400, "Bad year.");
+          if (body.cover !== undefined) {
+            const file = photoNumber(await listPhotos(env, id), body.cover);
+            if (body.cover !== null && !file) return fail(400, "That photo is not in this album.");
+            album.cover = file || null;
+          }
           const ownerName = clean(body.by ?? album.ownerName, LIMITS.name) || album.ownerName;
           Object.assign(album, { label, year, ownerName, status: "approved", reviewedAt: new Date().toISOString(), note: "" });
         } else if (body.action === "reject") {

@@ -4,7 +4,8 @@
 const $ = (s) => document.querySelector(s);
 const OK_TYPES = /\.(jpe?g|png|heic|heif)$/i;
 let limits = { photoBytes: 30 * 1024 * 1024, photosPerAlbum: 300 };
-let picked = []; // { file, fig }
+let picked = []; // { file, fig, btn }
+let cover = null; // the picked photo chosen as the cover, or null for the usual one
 let addTo = null; // album being added to, or null for a new album
 
 async function api(path, opts = {}) {
@@ -57,6 +58,7 @@ async function loadMine() {
       add.onclick = () => startAdding(a);
       li.append(add);
     }
+    if (a.status === "pending" || a.status === "approved") li.append(coverChooser(a, li));
     if (a.status === "uploading" || a.status === "pending") {
       const b = el("button", { class: "quiet", type: "button", text: "Withdraw" });
       b.onclick = async () => {
@@ -70,6 +72,32 @@ async function loadMine() {
   }
 }
 
+// "Choose cover" on an album already sent: opens its photos under the row.
+function coverChooser(a, li) {
+  const b = el("button", { class: "quiet", type: "button", text: "Choose cover" });
+  let box = null;
+  b.onclick = async () => {
+    if (box) { box.remove(); box = null; b.textContent = "Choose cover"; return; }
+    const msg = el("p", { class: "hint", text: "Loading your photos…" });
+    const opened = box = el("div", { class: "cover-box" }, msg);
+    li.append(opened);
+    b.textContent = "Close";
+    try {
+      const { photos } = await api("albums/" + a.id + "/photos");
+      msg.textContent = a.addTo ? "Pick one of these if you'd like it to be the album's new cover." : "Pick the photo for your album's card.";
+      opened.append(coverGrid("/api/albums/" + a.id + "/photos/", photos, a, async (n) => {
+        msg.textContent = "Saving…";
+        try {
+          const r = await api("albums/" + a.id + "/cover", { method: "POST", body: JSON.stringify({ cover: n }) });
+          a.cover = r.album.cover;
+          msg.textContent = "Saved.";
+        } catch (e) { msg.textContent = e.message; throw e; }
+      }));
+    } catch (e) { msg.textContent = e.message; }
+  };
+  return b;
+}
+
 function startAdding(a) {
   addTo = a;
   $("#upload-title").textContent = "Add photos to \u201c" + a.label + "\u201d";
@@ -78,6 +106,7 @@ function startAdding(a) {
   $("#label").required = false;
   $("#send").textContent = "Upload photos";
   $("#cancel-add").hidden = false;
+  summary();
   $("#upload").scrollIntoView({ behavior: "smooth" });
 }
 
@@ -89,6 +118,7 @@ function stopAdding() {
   $("#label").required = true;
   $("#send").textContent = "Upload album";
   $("#cancel-add").hidden = true;
+  summary();
 }
 
 // Two taps to confirm, without a pop-up dialog.
@@ -109,16 +139,15 @@ function addFiles(files) {
     if (!OK_TYPES.test(file.name) && !/^image\/(jpeg|png|heic|heif)$/.test(file.type)) { skipped.push(file.name + " (not a photo)"); continue; }
     if (file.size > limits.photoBytes) { skipped.push(file.name + " (too big)"); continue; }
     if (picked.length >= limits.photosPerAlbum) { skipped.push(file.name + " (album is full)"); continue; }
-    const fig = el("figure");
-    if (/^image\/(jpeg|png)$/.test(file.type)) {
-      const img = el("img", { alt: "" });
-      img.src = URL.createObjectURL(file);
-      fig.append(img);
-    } else fig.append(el("span", { text: file.name }));
+    const fig = el("figure", {}, photoOrName(URL.createObjectURL(file), file.name));
     const entry = { file, fig };
+    entry.btn = coverButton(() => {
+      cover = addTo && cover === entry ? null : entry; // when adding, tap again to keep the old cover
+      summary();
+    });
     const rm = el("button", { type: "button", class: "quiet", "aria-label": "Remove", text: "×" });
-    rm.onclick = () => { picked = picked.filter((p) => p !== entry); fig.remove(); summary(); };
-    fig.append(rm);
+    rm.onclick = () => { picked = picked.filter((p) => p !== entry); if (cover === entry) cover = null; fig.remove(); summary(); };
+    fig.append(entry.btn, rm);
     picked.push(entry);
     $("#picked").append(fig);
   }
@@ -126,7 +155,16 @@ function addFiles(files) {
   if (skipped.length) { err.textContent = "Skipped: " + skipped.join(", "); err.hidden = false; }
 }
 
+// The cover is the photo they chose, or else the first one. When adding to an
+// album that already has a cover, nothing changes unless they choose.
+function coverEntry() { return cover || (addTo ? null : picked[0]) || null; }
+
 function summary() {
+  const c = coverEntry();
+  for (const p of picked) markCover(p.fig, p.btn, p === c);
+  $("#cover-hint").textContent = !picked.length ? ""
+    : addTo ? "The album keeps its cover photo. To change it, tap “Make cover” on one of these."
+    : "The photo marked “★ Cover” goes on your album's card. Tap “Make cover” on another photo to change it.";
   const mb = picked.reduce((s, p) => s + p.file.size, 0) / 1048576;
   $("#picked-summary").textContent = picked.length ? picked.length + " photos, " + mb.toFixed(1) + " MB" : "";
 }
@@ -166,6 +204,7 @@ async function sendAlbum(ev) {
     });
     let done = 0;
     const failed = [];
+    const chosen = picked.indexOf(coverEntry()) + 1 || null;
     const queue = picked.map((p, i) => ({ ...p, n: i + 1 }));
     async function worker() {
       while (queue.length) {
@@ -179,14 +218,14 @@ async function sendAlbum(ev) {
     }
     await Promise.all([worker(), worker(), worker()]);
     if (failed.length === picked.length) throw new Error("None of the photos could be uploaded. " + failed[0]);
-    await api("albums/" + album.id + "/submit", { method: "POST", body: "{}" });
+    await api("albums/" + album.id + "/submit", { method: "POST", body: JSON.stringify({ cover: chosen }) });
     status.textContent = addTo ? "Done! David will look over your new photos soon." : "Done! David will look over your album soon.";
     if (failed.length) { err.textContent = "Some photos were skipped: " + failed.join("; "); err.hidden = false; }
     form.reset();
-    stopAdding();
     picked = [];
+    cover = null;
     $("#picked").replaceChildren();
-    summary();
+    stopAdding();
     loadMine();
   } catch (e) {
     err.textContent = e.message;

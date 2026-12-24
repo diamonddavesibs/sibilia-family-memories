@@ -183,3 +183,61 @@ test("a failed or unset email alert never blocks the request", async (t) => {
   }
   assert.equal(f.mock.callCount(), 1);
 });
+
+test("choosing the cover photo", async () => {
+  const env = { UPLOADS: new FakeR2() };
+  await call(env, david, "POST", "admin/requests", { action: "approve", email: rose.email, name: "Rose" });
+  await call(env, david, "POST", "admin/requests", { action: "approve", email: stranger.email, name: "X" });
+  const send = async (cover) => {
+    const { body: { album } } = await call(env, rose, "POST", "albums", { label: "Picnic" });
+    await call(env, rose, "PUT", `albums/${album.id}/photos/1`, JPEG);
+    await call(env, rose, "PUT", `albums/${album.id}/photos/2`, HEIC);
+    return (await call(env, rose, "POST", `albums/${album.id}/submit`, { cover })).body.album;
+  };
+  assert.equal((await send(undefined)).cover, null);
+  assert.equal((await send(7)).cover, null, "a photo that never arrived is not the cover");
+  const { id, cover } = await send(2);
+  assert.equal(cover, "002.heic");
+
+  let r = await call(env, rose, "GET", `albums/${id}/photos`);
+  assert.deepEqual(r.body.photos.map((p) => p.file), ["001.jpg", "002.heic"]);
+  const pic = await handleApi(req("GET", `albums/${id}/photos/001.jpg`), env, rose);
+  assert.equal(pic.headers.get("content-type"), "image/jpeg");
+  for (const path of [`albums/${id}/photos`, `albums/${id}/photos/001.jpg`]) {
+    assert.equal((await call(env, stranger, "GET", path)).status, 404, "only the owner sees the photos");
+  }
+  assert.equal((await call(env, stranger, "POST", `albums/${id}/cover`, { cover: 1 })).status, 404);
+
+  r = await call(env, rose, "POST", `albums/${id}/cover`, { cover: 1 });
+  assert.equal(r.body.album.cover, "001.jpg");
+  assert.equal((await call(env, rose, "POST", `albums/${id}/cover`, { cover: 9 })).status, 400);
+
+  r = await call(env, david, "POST", `admin/albums/${id}/review`, { action: "approve" });
+  assert.equal(r.body.album.cover, "001.jpg", "approving keeps their choice");
+  r = await call(env, rose, "POST", `albums/${id}/cover`, { cover: 2 });
+  assert.equal(r.body.album.cover, "002.heic");
+  assert.equal(r.body.album.status, "approved");
+
+  // The import publishes the album while a cover change is on its way.
+  const k = `albums/${id}/album.json`;
+  const list = env.UPLOADS.list.bind(env.UPLOADS);
+  env.UPLOADS.list = async (o) => {
+    await env.UPLOADS.put(k, JSON.stringify({ ...r.body.album, owner: rose.email, status: "published" }));
+    return list(o);
+  };
+  assert.equal((await call(env, rose, "POST", `albums/${id}/cover`, { cover: 1 })).status, 409);
+  env.UPLOADS.list = list;
+  assert.equal((await (await env.UPLOADS.get(k)).json()).status, "published", "never put back to approved");
+  assert.equal((await call(env, rose, "POST", `albums/${id}/cover`, { cover: 1 })).status, 409);
+});
+
+test("David can set the cover when approving", async () => {
+  const env = { UPLOADS: new FakeR2() };
+  const { body: { album } } = await call(env, david, "POST", "albums", { label: "Picnic" });
+  await call(env, david, "PUT", `albums/${album.id}/photos/1`, JPEG);
+  await call(env, david, "PUT", `albums/${album.id}/photos/2`, JPEG);
+  await call(env, david, "POST", `albums/${album.id}/submit`, {});
+  const review = (cover) => call(env, david, "POST", `admin/albums/${album.id}/review`, { action: "approve", cover });
+  assert.equal((await review(5)).status, 400);
+  assert.equal((await review(2)).body.album.cover, "002.jpg");
+});

@@ -32,12 +32,17 @@ button:disabled { opacity: .5; cursor: default; }
 .drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .picked:empty, .hint:empty { display: none; }
-.picked { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
+.picked { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
 .picked figure { margin: 0; position: relative; aspect-ratio: 1; background: var(--accent-soft); border-radius: 8px; overflow: hidden; display: grid; place-items: center; font-size: 12px; color: var(--muted); text-align: center; }
 .picked img { width: 100%; height: 100%; object-fit: cover; }
 .picked figure.done::after { content: "✓"; position: absolute; right: 4px; bottom: 2px; color: #fff; background: var(--ok); border-radius: 999px; width: 20px; height: 20px; line-height: 20px; font-size: 13px; }
 .picked figure.bad { outline: 2px solid var(--accent); }
-.picked button { position: absolute; top: 3px; right: 3px; padding: 0 7px; font-size: 14px; line-height: 20px; }
+.picked button:not(.cover) { position: absolute; top: 3px; right: 3px; padding: 0 7px; font-size: 14px; line-height: 20px; }
+.picked .cover { position: absolute; left: 3px; bottom: 3px; padding: 0 8px; font-size: 12px; line-height: 22px; background: rgba(255, 255, 255, .92); color: var(--ink); }
+.picked .is-cover { outline: 3px solid var(--accent); }
+.picked .is-cover .cover { background: var(--accent); color: #fff; }
+.cover-box { flex-basis: 100%; }
+.cover-box .hint { margin: 0 0 8px; }
 .progress { height: 10px; background: var(--accent-soft); border-radius: 999px; overflow: hidden; }
 .progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .error { color: var(--accent); font-weight: 600; margin: 0; }
@@ -51,8 +56,7 @@ button:disabled { opacity: .5; cursor: default; }
 .badge.approved, .badge.published { background: #e3f0e5; color: var(--ok); }
 .review { border-top: 1px solid var(--line); padding: 16px 0; }
 .review:first-child { border-top: 0; padding-top: 0; }
-.review .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; margin: 10px 0; }
-.review .thumbs img, .review .thumbs span { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--accent-soft); display: grid; place-items: center; font-size: 12px; color: var(--muted); }
+.review .thumbs { margin: 10px 0; }
 .review .fields { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }
 .review .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 footer { text-align: center; color: var(--muted); font-size: 15px; padding: 10px 16px 40px; }

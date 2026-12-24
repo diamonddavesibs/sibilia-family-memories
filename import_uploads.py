@@ -283,6 +283,7 @@ def main():
             shutil.rmtree(dest_dir, ignore_errors=True)
             start = 0
         good, problems = 0, []
+        cover = None  # the clean copy of the photo they chose for the card
         for f in files:
             if f.suffix == ".heic" and not HEIF:
                 problems.append(f"{f.name}: HEIC support not installed")
@@ -292,6 +293,8 @@ def main():
                 problems.append(f"{f.name}: {err}")
             else:
                 good += 1
+                if f.name == album.get("cover"):
+                    cover = f"{start + good:03d}.jpg"
         shutil.rmtree(box, ignore_errors=True)
         for p in problems:
             print(f"  left out {p}")
@@ -302,6 +305,8 @@ def main():
         if parent_id:
             entry = next(e for e in events if e["id"] == event_id)
             entry["photos"] = start + good
+            if cover:
+                entry["cover"] = cover
             events = [e for e in events if e["id"] != event_id] + [entry]
         else:
             entry = {
@@ -310,7 +315,7 @@ def main():
                 "title": album["label"],
                 "year": album.get("year"),
                 "folder": aid,
-                "cover": "001.jpg",
+                "cover": cover or "001.jpg",
                 "photos": good,
                 "by": album.get("ownerName", ""),
                 "minSize": 50,

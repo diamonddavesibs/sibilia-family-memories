@@ -65,6 +65,7 @@ async function reviewCard(a) {
   const by = el("input", { value: a.ownerName || "", maxlength: "60", placeholder: "Shared by", "aria-label": "Shared by" });
   const note = el("input", { maxlength: "300", placeholder: "Reason, if you turn it down (they'll see this)", "aria-label": "Reason" });
   const thumbs = el("div", { class: "thumbs" });
+  let cover; // stays undefined, and is not sent, unless David changes it
   if (a.addTo) { label.disabled = true; year.disabled = true; }
   wrap.append(...[
     a.addTo ? el("p", { text: "More photos for an album already sent: \u201c" + a.label + "\u201d" }) : null,
@@ -75,15 +76,15 @@ async function reviewCard(a) {
     thumbs,
     note,
     el("div", { class: "actions" },
-      button("Approve", false, () => api("albums/" + a.id + "/review", { action: "approve", label: label.value, year: year.value, by: by.value })),
+      button("Approve", false, () => api("albums/" + a.id + "/review", { action: "approve", label: label.value, year: year.value, by: by.value, cover })),
       button("Turn down", true, () => api("albums/" + a.id + "/review", { action: "reject", note: note.value }), true)),
   ].filter(Boolean));
   try {
     const { photos } = await api("albums/" + a.id + "/photos");
-    for (const p of photos) {
-      if (p.file.endsWith(".heic")) { thumbs.append(el("span", { text: "iPhone photo" })); continue; }
-      thumbs.append(el("img", { src: "/api/admin/albums/" + a.id + "/photos/" + p.file, alt: "", loading: "lazy" }));
-    }
+    thumbs.append(
+      el("p", { class: "hint", text: a.addTo ? "The album keeps its cover unless one of these is marked “★ Cover”."
+        : "“★ Cover” is the photo for the album's card. A change here is saved when you approve." }),
+      coverGrid("/api/admin/albums/" + a.id + "/photos/", photos, a, async (n) => { cover = n; }));
   } catch (e) { thumbs.append(el("span", { text: e.message })); }
   return wrap;
 }

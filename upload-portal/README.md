@@ -18,6 +18,9 @@ a new card.
 - **Uploads:** each file is checked by its first bytes (not its name): only
   JPEG, PNG and HEIC photos, up to 30 MB, 300 per album, 5 open albums per
   person. Files are stored as plain downloads, never served as web pages.
+- **Cover photo:** whoever uploads picks the photo for the album's card (the
+  first one if they don't). They can change it until the album is imported, and
+  David can change it while reviewing.
 - **Review:** albums wait as "pending" until David approves them.
 - **Cleaning (on David's PC):** `import_uploads.py` downloads approved albums
   to a quarantine folder, runs ClamAV, opens each with Pillow, and re-saves it

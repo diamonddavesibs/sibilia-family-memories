@@ -1,16 +1,19 @@
 // A tiny in-memory stand-in for Cloudflare R2, enough for the tests.
 export class FakeR2 {
-  constructor() { this.store = new Map(); }
+  constructor() { this.store = new Map(); this.writes = 0; }
   async put(key, value, opts = {}) {
+    if (opts.onlyIf && this.store.get(key)?.etag !== opts.onlyIf.etagMatches) return null;
     let bytes;
     if (typeof value === "string") bytes = new TextEncoder().encode(value);
     else bytes = new Uint8Array(value);
-    this.store.set(key, { bytes, opts });
+    this.store.set(key, { bytes, opts, etag: String(++this.writes) });
+    return { key };
   }
   async get(key) {
     const o = this.store.get(key);
     if (!o) return null;
     return {
+      etag: o.etag,
       json: async () => JSON.parse(new TextDecoder().decode(o.bytes)),
       arrayBuffer: async () => o.bytes.buffer.slice(o.bytes.byteOffset, o.bytes.byteOffset + o.bytes.length),
       body: o.bytes,
