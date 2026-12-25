@@ -108,12 +108,12 @@ def event_label(ev):
     return f"{ev['title']} {ev['year']}" if ev.get("year") else ev["title"]
 
 
-def card(ev):
+def card(ev, base=""):
     year = f'<span class="card-year">{esc(ev["year"])}</span>' if ev.get("year") else ""
     by = f" &middot; shared by {esc(ev['by'])}" if ev.get("by") else ""
     return f"""
-      <a class="card" href="events/{esc(ev['id'])}/">
-        <div class="card-photo"><img src="covers/{esc(ev['id'])}.jpg{v(f"covers/{ev['id']}.jpg")}" alt="{esc(event_label(ev))}" loading="lazy" width="800" height="600"></div>
+      <a class="card" href="{base}events/{esc(ev['id'])}/">
+        <div class="card-photo"><img src="{base}covers/{esc(ev['id'])}.jpg{v(f"covers/{ev['id']}.jpg")}" alt="{esc(event_label(ev))}" loading="lazy" width="800" height="600"></div>
         <div class="card-body">
           {year}
           <h3>{esc(ev['title'])}</h3>
@@ -176,7 +176,7 @@ def build_index(data, out):
         for i in range(len(data["hero"]))
     )
     nav = "".join(
-        f'<a href="#{esc(c["id"])}">{esc(c["title"].replace("The Sibilia 21st Century ", ""))}</a>'
+        f'<a href="{esc(c["page"]) + "/" if c.get("page") else "#" + esc(c["id"])}">{esc(c["title"].replace("The Sibilia 21st Century ", ""))}</a>'
         for c in data["categories"]
         if any(e["category"] == c["id"] for e in data["events"])
     )
@@ -184,6 +184,9 @@ def build_index(data, out):
     for cat in data["categories"]:
         evs = sorted((e for e in data["events"] if e["category"] == cat["id"]), key=sort_key)
         if not evs:
+            continue
+        if cat.get("page"):
+            build_category(cat, evs, data, out)
             continue
         sections.append(f"""
     <section class="category" id="{esc(cat['id'])}">
@@ -204,6 +207,21 @@ def build_index(data, out):
                 .replace("{{events_count}}", str(len(data["events"])))
                 .replace("{{photos_count}}", f"{total:,}"))
     (out / (home_page(data) or "index.html")).write_text(page, encoding="utf-8")
+
+
+def build_category(cat, evs, data, out):
+    """A category with a "page" gets its own page, opened from the menu, not a landing page section."""
+    albums, photos = len(evs), sum(e["photos"] for e in evs)
+    page = (ROOT / "templates" / "category.html").read_text(encoding="utf-8")
+    page = (page.replace("{{css_v}}", v("assets/style.css"))
+                .replace("{{site_title}}", esc(data["site"]["title"]))
+                .replace("{{title}}", esc(cat["title"]))
+                .replace("{{count}}", f"{albums} album{'s' if albums != 1 else ''} &middot; {photos:,} photos")
+                .replace("{{home}}", home_page(data))
+                .replace("{{cards}}", "".join(card(e, "../") for e in evs)))
+    dest = out / cat["page"]
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "index.html").write_text(page, encoding="utf-8")
 
 
 def build_event(ev, src, out, data):
@@ -229,6 +247,11 @@ def build_event(ev, src, out, data):
         for n, c in items
     )
     year = f'<p class="event-year">{esc(ev["year"])}</p>' if ev.get("year") else ""
+    cat = next((c for c in data["categories"] if c["id"] == ev["category"]), {})
+    if cat.get("page"):
+        back, back_label = f'{cat["page"]}/', cat["title"]
+    else:
+        back, back_label = home_page(data), "All memories"
     page = (ROOT / "templates" / "event.html").read_text(encoding="utf-8")
     page = page.replace("{{css_v}}", v("assets/style.css")).replace("{{js_v}}", v("assets/gallery.js"))
     page = (page.replace("{{site_title}}", esc(data["site"]["title"]))
@@ -236,6 +259,8 @@ def build_event(ev, src, out, data):
                 .replace("{{label}}", esc(event_label(ev)))
                 .replace("{{year}}", year)
                 .replace("{{count}}", str(len(items)))
+                .replace("{{back}}", esc(back))
+                .replace("{{back_label}}", esc(back_label))
                 .replace("{{home}}", home_page(data))
                 .replace("{{tiles}}", tiles))
     (dest / "index.html").write_text(page, encoding="utf-8")
@@ -251,7 +276,7 @@ def add_family_uploads(data, uploads):
     for ev in extra:
         ev["folder"] = str((uploads / ev["folder"]).resolve())
     data["events"] += extra
-    if extra and not any(c["id"] == "family" for c in data["categories"]):
+    if any(e["category"] == "family" for e in extra) and not any(c["id"] == "family" for c in data["categories"]):
         data["categories"].append({"id": "family", "title": "Shared by the Family"})
 
 

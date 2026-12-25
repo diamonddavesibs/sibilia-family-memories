@@ -9,7 +9,8 @@
   "categories": [
     { "id": "fourth", "title": "Fourth of July Picnics" },
     { "id": "parties", "title": "Parties & Celebrations" },
-    { "id": "picnics", "title": "Uncle Eddie's Father's Day Picnics" }
+    { "id": "picnics", "title": "Uncle Eddie's Father's Day Picnics" },
+    { "id": "david", "title": "David's Photos", "page": "davids-photos" }
   ],
   "hero": ["4th2000bob/2000_7.jpg", "anita/images/P1010589.JPG", "sibiliapages/helen/mom13.jpg", "bobjen/PIC00039.jpg", "whelpley/PIC00041.jpg"],
   "events": [
