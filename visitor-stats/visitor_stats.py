@@ -36,6 +36,7 @@ BOT = re.compile(
     r"headless|phantom|playwright|puppeteer|scan|preview|facebookexternalhit|meta-external|whatsapp|"
     r"fetch|http-?client|libwww|censys|zgrab|lighthouse|archive|feed|claude|gpt|anthropic|check", re.I)
 PROBE = re.compile(r"\.(php|env|aspx?|cgi|sql|ya?ml|bak)\b|/wp-|/\.git|/\.aws|/cgi-bin|phpmyadmin", re.I)
+PHOTO = re.compile(r"GET /events/[^/ ]+/photos/")
 COUNTRIES = {
     "US": "United States", "CA": "Canada", "MX": "Mexico", "GB": "United Kingdom", "IE": "Ireland",
     "IT": "Italy", "FR": "France", "DE": "Germany", "ES": "Spain", "PT": "Portugal", "NL": "Netherlands",
@@ -121,6 +122,13 @@ def device(ua):
     return "Computer"
 
 
+def on_site(ref):
+    try:
+        return (urlsplit(ref).hostname or "").lower() in SITE_HOSTS
+    except ValueError:
+        return False
+
+
 def source(ref):
     """Where a visit came from: 'Direct' when the browser didn't say."""
     try:
@@ -149,11 +157,12 @@ def page_path(req):
 
 
 def read_views(archive):
-    """Page views by likely people, oldest first; robot page loads; first log time; front-page-only visitors.
+    """Page views by likely people, oldest first; robot page loads; first log time; views with no click.
 
-    Many robots pretend to be a phone or a browser, load the welcome page once and leave.
-    So a visitor only counts once they have opened a page past the welcome page."""
-    rows, probers, bots = [], set(), 0
+    Many robots pretend to be a phone or a browser, load a page or two and leave. A real browser
+    names the page it came from when someone clicks, so a visitor only counts once they have
+    clicked through to another page of the site, or opened a photo in an album."""
+    rows, probers, clicked, bots = [], set(), set(), 0
     if not archive.exists():
         return [], 0, None, []
     first = None
@@ -170,6 +179,8 @@ def read_views(archive):
             if PROBE.search(m["req"]):
                 probers.add(ip)
             path = page_path(m["req"])
+            if (path or PHOTO.match(m["req"])) and on_site(m["ref"]):
+                clicked.add((ip, m["ua"]))
             if path is None or m["status"] not in ("200", "304"):
                 continue
             rows.append((when, ip, m["ua"], m["ref"], path))
@@ -180,9 +191,8 @@ def read_views(archive):
         else:
             views.append(r)
     views.sort(key=lambda r: r[0])
-    went_in = {(r[1], r[2]) for r in views if r[4] != "/"}
-    front_only = [r for r in views if (r[1], r[2]) not in went_in]
-    return [r for r in views if (r[1], r[2]) in went_in], bots, first, front_only
+    no_click = [r for r in views if (r[1], r[2]) not in clicked]
+    return [r for r in views if (r[1], r[2]) in clicked], bots, first, no_click
 
 
 def group_visits(views):
@@ -329,7 +339,7 @@ def plural(n, word):
 
 
 def report(archive, site, geo, now, warning):
-    views, bots, first, front_only = read_views(archive)
+    views, bots, first, no_click = read_views(archive)
     visits = group_visits(views)
     name = page_names(site)
     today = now.date()
@@ -349,7 +359,7 @@ def report(archive, site, geo, now, warning):
     places = Counter(country(ip, geo) for ip, _ in people)
     devices = Counter(device(ua) for _, ua in people)
 
-    skipped = len({(v[1], v[2]) for v in front_only if v[0].date() >= start})
+    skipped = len({(v[1], v[2]) for v in no_click if v[0].date() >= start})
     tiles = "".join(f'<div class="tile"><span>{a}</span><b>{n:,}</b></div>' for a, n in (
         ("Visitors today", visitors[today]), ("Visitors", len(people)),
         ("Visits", len(recent_visits)), ("Pages opened", len(recent_views))))
@@ -360,7 +370,7 @@ def report(archive, site, geo, now, warning):
 <meta name="robots" content="noindex"><title>sibilia.us visitors</title><style>{CSS}</style></head><body><main>
 <h1>sibilia.us visitors</h1>
 <p class="sub">{since}. Updated {day_label(now)} at {clock(now)} Eastern.
-Not counted: {plural(skipped, "visitor")} who loaded only the welcome page and left, most of them probably robots.</p>{warn}
+Not counted: {plural(skipped, "visitor")} who loaded a page but never clicked anything, most of them probably robots.</p>{warn}
 <div class="tiles">{tiles}</div>
 <div class="cards">{day_chart(days, visitors, per_day)}
 <div class="stack">{bars("Most viewed pages", "Times each page was opened", "Views", Counter(name(v[4]) for v in recent_views))}
