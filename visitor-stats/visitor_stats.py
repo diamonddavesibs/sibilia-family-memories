@@ -149,10 +149,13 @@ def page_path(req):
 
 
 def read_views(archive):
-    """Page views by likely people, oldest first, and how many came from bots."""
+    """Page views by likely people, oldest first; robot page loads; first log time; front-page-only visitors.
+
+    Many robots pretend to be a phone or a browser, load the welcome page once and leave.
+    So a visitor only counts once they have opened a page past the welcome page."""
     rows, probers, bots = [], set(), 0
     if not archive.exists():
-        return [], 0, None
+        return [], 0, None, []
     first = None
     with open(archive, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -177,7 +180,9 @@ def read_views(archive):
         else:
             views.append(r)
     views.sort(key=lambda r: r[0])
-    return views, bots, first
+    went_in = {(r[1], r[2]) for r in views if r[4] != "/"}
+    front_only = [r for r in views if (r[1], r[2]) not in went_in]
+    return [r for r in views if (r[1], r[2]) in went_in], bots, first, front_only
 
 
 def group_visits(views):
@@ -324,7 +329,7 @@ def plural(n, word):
 
 
 def report(archive, site, geo, now, warning):
-    views, bots, first = read_views(archive)
+    views, bots, first, front_only = read_views(archive)
     visits = group_visits(views)
     name = page_names(site)
     today = now.date()
@@ -344,6 +349,7 @@ def report(archive, site, geo, now, warning):
     places = Counter(country(ip, geo) for ip, _ in people)
     devices = Counter(device(ua) for _, ua in people)
 
+    skipped = len({(v[1], v[2]) for v in front_only if v[0].date() >= start})
     tiles = "".join(f'<div class="tile"><span>{a}</span><b>{n:,}</b></div>' for a, n in (
         ("Visitors today", visitors[today]), ("Visitors", len(people)),
         ("Visits", len(recent_visits)), ("Pages opened", len(recent_views))))
@@ -353,7 +359,8 @@ def report(archive, site, geo, now, warning):
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>sibilia.us visitors</title><style>{CSS}</style></head><body><main>
 <h1>sibilia.us visitors</h1>
-<p class="sub">{since}. Updated {day_label(now)} at {clock(now)} Eastern.</p>{warn}
+<p class="sub">{since}. Updated {day_label(now)} at {clock(now)} Eastern.
+Not counted: {plural(skipped, "visitor")} who loaded only the welcome page and left, most of them probably robots.</p>{warn}
 <div class="tiles">{tiles}</div>
 <div class="cards">{day_chart(days, visitors, per_day)}
 <div class="stack">{bars("Most viewed pages", "Times each page was opened", "Views", Counter(name(v[4]) for v in recent_views))}
