@@ -179,7 +179,8 @@ def read_views(archive):
             if PROBE.search(m["req"]):
                 probers.add(ip)
             path = page_path(m["req"])
-            if (path or PHOTO.match(m["req"])) and on_site(m["ref"]):
+            # Some robots claim to come from the very page they are loading; a click leads elsewhere.
+            if (path or PHOTO.match(m["req"])) and on_site(m["ref"]) and page_path(f'GET {urlsplit(m["ref"]).path or "/"} -') != path:
                 clicked.add((ip, m["ua"]))
             if path is None or m["status"] not in ("200", "304"):
                 continue
